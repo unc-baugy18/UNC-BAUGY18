@@ -1,13 +1,34 @@
 const sheetURL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vSztBiOrLFMqZs_7g2TGdM1UxlnKoTbO7WtaQdFiODdqNe9YcVWr_rZx7ojWIqTKzychK_i1DohWD1w/pub?output=csv&gid=284553090";
 
+function isValidHttpUrl(string) {
+    try {
+        const url = new URL(string);
+        return url.protocol === "http:" || url.protocol === "https:";
+    } catch (_) {
+        return false;
+    }
+}
+
+function formatImageUrl(url) {
+    if (!url) return "";
+
+    const trimmedUrl = url.trim();
+    const driveMatch = trimmedUrl.match(/drive\.google\.com\/(?:file\/d\/|open\?id=)([a-zA-Z0-9_-]+)/);
+
+    if (driveMatch && driveMatch[1]) {
+        return `https://drive.google.com/thumbnail?id=${driveMatch[1]}&sz=w400`;
+    }
+
+    return trimmedUrl;
+}
+
 async function fetchSheetData() {
     try {
-        // Appel direct sans proxy (Google gère déjà le CORS et l'UTF-8)
         const response = await fetch(sheetURL);
         if (!response.ok) {
             throw new Error(`Erreur HTTP : ${response.status}`);
         }
-        
+
         const csvText = await response.text();
         return parseCSV(csvText);
     } catch (error) {
@@ -17,7 +38,6 @@ async function fetchSheetData() {
 }
 
 function parseCSV(csv) {
-    // Gère les retours à la ligne Windows (\r\n) et Unix (\n)
     const lines = csv.split(/\r?\n/);
     const result = [];
 
@@ -25,9 +45,8 @@ function parseCSV(csv) {
         const line = lines[i].trim();
         if (!line) continue;
 
-        // Regex qui découpe par virgule SAUF à l'intérieur des guillemets
         const columns = line.split(/,(?=(?:(?:[^"]*"){2})*[^"]*$)/)
-                            .map(col => col.replace(/^"|"$/g, '').trim());
+            .map(col => col.replace(/^"|"$/g, '').trim());
 
         if (columns.length >= 5) {
             const numberMatch = columns[2].match(/(\d+)$/);
@@ -38,7 +57,7 @@ function parseCSV(csv) {
                 year: columns[1],
                 number: number,
                 link: columns[3],
-                image: columns[4]
+                image: formatImageUrl(columns[4])
             });
         }
     }
@@ -50,11 +69,23 @@ function renderCaroussel(data) {
     if (!container) return;
 
     container.innerHTML = "";
-    const fragment = document.createDocumentFragment(); // Optimise les performances DOM
+
+    if (!data.length) {
+        const message = document.createElement("p");
+        message.textContent = "Aucun numéro disponible pour le moment.";
+        container.appendChild(message);
+        return;
+    }
+
+    const fragment = document.createDocumentFragment();
 
     data.forEach(item => {
+        if (!isValidHttpUrl(item.link)) return;
+
         const card = document.createElement("a");
         card.href = item.link;
+        card.target = "_blank";
+        card.rel = "noopener noreferrer";
         card.className = "card-magazine";
 
         const imgWrapper = document.createElement("div");
@@ -63,14 +94,14 @@ function renderCaroussel(data) {
         const img = document.createElement("img");
         img.src = item.image;
         img.alt = `Numéro ${item.number}`;
-        img.loading = "lazy"; // Chargement différé pour la performance
-        img.onerror = function() {
+        img.loading = "lazy";
+        img.onerror = function () {
             this.onerror = null;
             this.src = `https://placehold.co/165x230/aabbcc/ffffff?text=n°${item.number}`;
         };
 
         const caption = document.createElement("p");
-        caption.textContent = `${item.date} ${item.year}`; // Sécurisé contre le XSS
+        caption.textContent = `${item.date} ${item.year}`;
 
         imgWrapper.appendChild(img);
         card.appendChild(imgWrapper);
@@ -81,11 +112,13 @@ function renderCaroussel(data) {
     container.appendChild(fragment);
 }
 
-// Exécution
-fetchSheetData().then(data => {
+async function initCaroussel() {
+    const data = await fetchSheetData();
     const validSortedData = data
         .filter(item => item.link && item.image)
-        .sort((a, b) => b.number - a.number); // Tri décroissant direct
+        .sort((a, b) => b.number - a.number);
 
     renderCaroussel(validSortedData);
-});
+}
+
+initCaroussel();
